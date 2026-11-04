@@ -1,7 +1,7 @@
 # FastPix Video Data SDK for AndroidX Media3 - monitor playback performance and QoE
 
 [![License](https://img.shields.io/badge/License-Proprietary-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.2.7-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.8-green.svg)](CHANGELOG.md)
 [![Min SDK](https://img.shields.io/badge/minSdk-24-orange.svg)](app/build.gradle.kts)
 [![AndroidX Media3](https://img.shields.io/badge/AndroidX-Media3-3DDC84.svg)](https://developer.android.com/media/media3)
 
@@ -29,11 +29,13 @@ New to the SDK? Follow these in order and you will have Media3 analytics flowing
 8. [Add the SDK dependency](#add-the-sdk-dependency)
 9. [Add the required permissions](#add-the-required-permissions)
 10. [Attach the SDK to your Media3 player](#attach-the-sdk-to-your-media3-player)
-11. [Run the sample app](#run-the-sample-app)
-12. [Verify events in your dashboard](#verify-events-in-your-dashboard)
-13. [Which FastPix data SDK do I need?](#which-fastpix-data-sdk-do-i-need)
-14. [FAQ](#faq)
-15. [Troubleshooting](#troubleshooting)
+11. [Track ads](#track-ads)
+12. [Enable CMCD (optional)](#enable-cmcd-optional)
+13. [Run the sample app](#run-the-sample-app)
+14. [Verify events in your dashboard](#verify-events-in-your-dashboard)
+15. [Which FastPix data SDK do I need?](#which-fastpix-data-sdk-do-i-need)
+16. [FAQ](#faq)
+17. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -51,8 +53,12 @@ Media3's `AnalyticsListener` and `PlaybackStatsListener` give you raw playback e
 
 - **User engagement** - how viewers interact with your video in real time.
 - **Playback quality** - buffering, resolution changes, and network-aware context.
+- **Renditions** - rendition name, dynamic range (SDR, PQ, HLG), video and audio codecs, and audio bitrate.
+- **Player state** - subtitles and audio language, picture-in-picture, fullscreen, mute, volume, playback rate, and looping.
+- **Requests** - CMCD data from each segment request, and the CDN edge that served it.
+- **Ads** - Google IMA ads and HLS interstitials: ad breaks, ads, and ad errors, kept out of content metrics.
 - **Device and app diagnostics** - spot playback issues specific to a device, OS, or app version.
-- **Errors** - automatic capture of fatal and handled playback errors.
+- **Errors** - automatic capture of fatal and handled playback errors, optionally classified as business or technical.
 - **Custom metadata** - domain-specific dimensions you can filter the dashboard by.
 
 ## How it works
@@ -72,13 +78,19 @@ Any Android team that streams video with Media3 and needs to see how playback ac
 
 ## Requirements
 
-- **Android Studio**: Ladybug | 2024.2.1 or later
+- **AndroidX Media3**: 1.8.0
 - **Minimum SDK**: 24 (Android 7.0)
 - **Target SDK**: 35 (Android 15)
 - **Compile SDK**: 36
-- **Kotlin**: 2.2.10+
-- **Java**: 11
-- **Gradle**: 8.9+
+- **Java**: 11 bytecode (`sourceCompatibility` / `targetCompatibility`)
+
+To build this repository and its sample app:
+
+- **Android Studio**: a release that supports Android Gradle Plugin 9.4
+- **Gradle**: 9.7.1 (wrapper included)
+- **Android Gradle Plugin**: 9.4.1
+- **Kotlin**: 2.3.21
+- **JDK**: 17 to 25 (set it under **Settings > Build Tools > Gradle > Gradle JDK**)
 
 ## Before you start
 
@@ -144,7 +156,7 @@ In your app module's `build.gradle`:
 
 ```groovy
 dependencies {
-    implementation 'io.fastpix.data:media3:1.2.7'
+    implementation 'io.fastpix.data:media3:1.2.8'
 }
 ```
 
@@ -157,6 +169,12 @@ The SDK sends analytics over the network, so your app's `AndroidManifest.xml` ne
 ```xml
 <uses-permission android:name="android.permission.INTERNET" />
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+```
+
+Optionally, add `READ_PHONE_STATE` so the SDK can report the cellular radio type (2G, 3G, LTE, 5G) as the viewer's connection speed. Without it, the SDK uses the bandwidth estimate instead:
+
+```xml
+<uses-permission android:name="android.permission.READ_PHONE_STATE" />
 ```
 
 ## Attach the SDK to your Media3 player
@@ -231,6 +249,61 @@ class VideoPlayerActivity : AppCompatActivity() {
 
 Replace `workspace-key` with your real Workspace Key and `YOUR_VIDEO_URL` with your stream. For the full list of metadata fields, see [Use custom dimensions](https://fastpix.com/docs/video-data/use-custom-dimensions).
 
+### Optional parameters
+
+| Parameter | What it does |
+|---|---|
+| `beaconUrl` | Sends analytics to a custom tracking domain. |
+| `enableLogging` | Logs each event's payload to Logcat, for debugging. |
+| `applicationDataDetails` | App and page context: app name and version, page type, content ID, device ID. |
+| `viewerDataDetails` | Viewer details, such as the viewer's plan. |
+| `adDataDetails` | The view's ad details from your ad server or VAST, sent on view begin and view completed. |
+| `errorClassifier` | `(PlaybackException) -> Boolean?`. Return `true` for a business rule (geo-block, entitlement), `false` for a technical fault, or `null` when you can't tell. |
+| `controlsEnabled` | `() -> Boolean?`. Whether your player controls are enabled. Set it when you draw your own controls (`use_controller = false`). |
+| `autoPlay` | Whether your app starts playback on its own. |
+
+## Track ads
+
+The SDK tracks Google IMA ads and HLS interstitials. Ad breaks and ads are read from the player, so ad time never counts as content.
+
+### Google IMA
+
+The SDK brings in the Media3 IMA extension (`androidx.media3:media3-exoplayer-ima`), so you don't need to add it yourself. Forward IMA's events and errors to the SDK, and call `onAdsRequested` with the ad tag:
+
+```kotlin
+private val adsLoader: ImaAdsLoader by lazy {
+    ImaAdsLoader.Builder(this)
+        .setAdEventListener { fastPixDataSDK.onImaAdEvent(it) }
+        .setAdErrorListener { fastPixDataSDK.onImaAdError(it) }
+        .build()
+}
+
+// After creating FastPixBaseMedia3Player
+fastPixDataSDK.onAdsRequested(AD_TAG_URL)
+```
+
+### HLS interstitials
+
+Register the SDK's listener on your `HlsInterstitialsAdsLoader` so it sees asset-list requests, responses, and failures:
+
+```kotlin
+hlsAdsLoader.addListener(fastPixDataSDK.hlsInterstitialsListener)
+
+// When you release or replace the SDK
+hlsAdsLoader.removeListener(fastPixDataSDK.hlsInterstitialsListener)
+```
+
+## Enable CMCD (optional)
+
+The SDK reports the CMCD data Media3 sends with each request. Turn CMCD on in your media source factory:
+
+```kotlin
+val mediaSourceFactory = DefaultMediaSourceFactory(this)
+    .setCmcdConfigurationFactory(CmcdConfiguration.Factory.DEFAULT)
+```
+
+Media3 leaves out the CMCD version (`v`) because it is 1, as the CMCD spec allows. It sends requested maximum throughput (`rtp`) only if your `CmcdConfiguration.RequestConfig` returns a value from `getRequestedMaximumThroughputKbps`.
+
 ## Run the sample app
 
 This repo includes a runnable sample in the [`app/`](app) module that plays FastPix sample streams with the SDK attached. To build and run it:
@@ -249,7 +322,7 @@ This repo includes a runnable sample in the [`app/`](app) module that plays Fast
    gpr.key=YOUR_PERSONAL_ACCESS_TOKEN
    ```
 
-3. To send analytics to your own workspace, open [`app/src/main/java/io/fastpix/exo/VideoPlayerActivity.kt`](app/src/main/java/io/fastpix/exo/VideoPlayerActivity.kt) and replace the `workSpaceId = "your-workspace-key"` placeholder with the Workspace Key from your [FastPix dashboard](https://dashboard.fastpix.com). The bundled reel feed ([`ReelActivity`](app/src/main/java/io/fastpix/reel/ReelActivity.kt)) plays ready-made FastPix streams, so you can run it as-is without changing the video URLs.
+3. To send analytics to your own workspace, open [`app/src/main/java/io/fastpix/exo/VideoPlayerActivity.kt`](app/src/main/java/io/fastpix/exo/VideoPlayerActivity.kt) and replace the `workSpaceId` value with the Workspace Key from your [FastPix dashboard](https://dashboard.fastpix.com). The video list ([`VideoPrefs.kt`](app/src/main/java/io/fastpix/exo/VideoPrefs.kt)) plays ready-made streams, so you can run it as-is without changing the video URLs.
 
 4. Select a device or emulator running Android 7.0 (API 24) or higher.
 
@@ -259,7 +332,14 @@ This repo includes a runnable sample in the [`app/`](app) module that plays Fast
    ./gradlew :app:installDebug
    ```
 
-The app opens the reel feed and starts playing. As the video plays, the SDK sends QoE beacons (startup, buffering, bitrate changes, engagement) to FastPix; confirm them in [Verify events in your dashboard](#verify-events-in-your-dashboard).
+The app opens a video list. Pick a video and it starts playing. As it plays, the SDK sends QoE beacons (startup, buffering, bitrate changes, engagement) to FastPix; confirm them in [Verify events in your dashboard](#verify-events-in-your-dashboard). The list includes samples for specific cases:
+
+- **apple-interstitial-sample** - HLS interstitials: a preroll, a two-ad pod at 0:25, and a midroll at 0:55.
+- **broken-ads-sample** - two ads that fail to load (HTTP 404), for ad error tracking.
+- **Broken Video** - a stream that returns HTTP 404, for playback error tracking.
+- **Multiple Audio Tracks** - several audio and subtitle languages.
+
+The player screen has controls for subtitles, audio track, quality, playback speed, picture-in-picture, mute and volume, so you can watch each of those reach the dashboard.
 
 > **If the build fails with "`android.useAndroidX` property is not enabled",** add `android.useAndroidX=true` to the project's `gradle.properties`, then rebuild.
 

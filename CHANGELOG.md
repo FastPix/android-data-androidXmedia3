@@ -4,6 +4,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.8]
+### Upgrade
+- Updates Core SDK version to 1.3.2
+- Adds the Media3 IMA extension (`media3-exoplayer-ima` 1.8.0) as a dependency
+- Builds with Gradle 9.7.1, Android Gradle Plugin 9.4.1 and Kotlin 2.3.21 (JDK 17 to 25)
+
+### Added
+- **Ad tracking**:
+  - Google IMA ads: forward IMA events with `onImaAdEvent` and `onImaAdError`, and call `onAdsRequested` with the ad tag
+  - HLS interstitials: register `hlsInterstitialsListener` on `HlsInterstitialsAdsLoader` to track asset-list requests, responses and failures
+  - Ad breaks, ads and ad errors are read from the player, so ad time is kept out of content metrics
+  - New `adDataDetails` parameter for the view's ad details from your ad server or VAST
+- **Playback and rendition fields**: rendition name, dynamic range (SDR, PQ, HLG), audio codec and bitrate, program date time for live streams, subtitle and audio language, picture-in-picture, fullscreen, mute, volume, playback rate and looping
+- **Request fields**: CMCD data from each request (when CMCD is enabled on the player) and the CDN edge PoP from response headers
+- **Error classification**: new `errorClassifier` parameter to mark a playback error as a business rule (for example geo-blocking) or a technical fault
+- New `controlsEnabled` and `autoPlay` parameters for apps that draw their own controls or start playback themselves
+
+### Changed
+- Restructures `FastPixBaseMedia3Player` into internal components for events, media, ads and network tracking. The public API is unchanged, so existing integrations keep working
+- Adds unit tests for every component
+
 ## [1.2.7]
 ### Upgrade
 - Updates Core SDK version to 1.3.1

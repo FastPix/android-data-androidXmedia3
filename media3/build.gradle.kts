@@ -55,7 +55,7 @@ dependencies {
     api(libs.exoplayer.ui)
     api(libs.exoplayer.common)
     api(libs.androidx.media3.exoplayer.hls)
-    implementation(libs.androidx.media3.exoplayer.ima)
+    api(libs.androidx.media3.exoplayer.ima)
 
     // FastPix Core
     api(libs.core)
