@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional for FastPix: lets the SDK read the cellular radio type for viewer_connection_speed
+         on Android 11 and older. Without it the SDK falls back to the bandwidth estimate -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <application
         android:allowBackup="true"
@@ -16,19 +19,24 @@
         tools:targetApi="31">
         <activity
             android:name="io.fastpix.reel.ReelActivity"
-            android:exported="true">
+            android:exported="false">
+
+        </activity>
+        <activity android:name="io.fastpix.exo.VideoListScreen" android:exported="true">
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
-        <activity android:name="io.fastpix.exo.VideoListScreen">
 
         </activity>
         <activity
             android:name="io.fastpix.exo.VideoPlayerActivity"
-            android:exported="false" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:supportsPictureInPicture="true" />
     </application>
 
 </manifest>

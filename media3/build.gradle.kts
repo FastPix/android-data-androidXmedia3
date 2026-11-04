@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
     id("maven-publish")
 }
 
@@ -30,8 +29,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
-    kotlinOptions {
-        jvmTarget = "11"
+    testOptions {
+        unitTests {
+            // android.util.Log and friends return defaults instead of throwing in plain JVM tests
+            isReturnDefaultValues = true
+        }
     }
 }
 
@@ -43,6 +45,8 @@ dependencies {
 
     // Testing dependencies
     testImplementation(libs.junit)
+    testImplementation(libs.mockk)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 
@@ -51,6 +55,7 @@ dependencies {
     api(libs.exoplayer.ui)
     api(libs.exoplayer.common)
     api(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.androidx.media3.exoplayer.ima)
 
     // FastPix Core
     api(libs.core)
@@ -68,8 +73,8 @@ publishing {
         create<MavenPublication>("bar") {
             groupId = "io.fastpix.data"
             artifactId = "media3"
-            version = "1.2.7"
-            artifact("${buildDir}/outputs/aar/media3-release.aar")
+            version = "1.2.8"
+            artifact(layout.buildDirectory.file("outputs/aar/media3-release.aar"))
 
             pom.withXml {
                 val dependenciesNode = asNode().appendNode("dependencies")
