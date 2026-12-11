@@ -28,6 +28,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+        // IMA (media3-exoplayer-ima, interactivemedia) requires core library desugaring
+        isCoreLibraryDesugaringEnabled = true
     }
     testOptions {
         unitTests {
@@ -38,6 +40,8 @@ android {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
     // Core Android dependencies
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
