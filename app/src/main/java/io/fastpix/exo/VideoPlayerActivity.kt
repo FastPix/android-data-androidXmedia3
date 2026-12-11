@@ -915,12 +915,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         super.onDestroy()
         controlsHandler.removeCallbacks(hideControlsRunnable)
         unregisterNetworkCallback()
+        // Before the player and the ad loaders: ending the view reads the ad schedule, to report a
+        // break content stopped at whose ads failed to load
+        fastPixDataSDK?.release()
         adsLoader.setPlayer(null)
         adsLoader.release()
         hlsAdsLoader.setPlayer(null)
         hlsAdsLoader.release()
         exoPlayer.release()
-        fastPixDataSDK?.release()
     }
 
     override fun onResume() {

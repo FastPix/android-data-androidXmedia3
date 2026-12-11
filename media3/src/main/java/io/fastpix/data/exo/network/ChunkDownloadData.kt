@@ -12,7 +12,10 @@ internal data class ChunkRendition(
 /** One segment, manifest or init request, from its start to its completion, cancellation or failure */
 internal data class ChunkDownloadData(
     var loadTaskId: Long = 0,
-    var requestResponseStart: Long = 0,
+    /** When the load began: Media3 calls onLoadStarted as the download starts */
+    var requestStart: Long = 0,
+    /** When the response started arriving (its first byte), from RequestTiming; null without it */
+    var requestResponseStart: Long? = null,
     var requestResponseEnd: Long = 0,
     var requestMediaStartTime: Long = 0,
     var requestMediaDuration: Long = 0,

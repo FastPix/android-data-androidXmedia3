@@ -14,6 +14,7 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -108,12 +109,29 @@ class BandwidthMetricTest {
     }
 
     @Test
-    fun `a cancelled request is an HLS emergency abort`() {
+    fun `a cancelled segment is a fragment abort`() {
         start(id = 5)
         val data = metric.onLoadCanceled(5, "/other.ts", "other.example.com")
-        assertEquals("FragLoadEmergencyAborted", data.requestCancel)
+        assertEquals("FragLoadAborted", data.requestCancel)
         assertEquals("/video/seg.ts", data.requestUrl)
         assertEquals("cdn.example.com", data.requestHostName)
+    }
+
+    @Test
+    fun `a cancel is named for what was being loaded`() {
+        start(id = 6, dataType = C.DATA_TYPE_MANIFEST)
+        assertEquals("PlaylistLoadAborted", metric.onLoadCanceled(6, null, null).requestCancel)
+        start(id = 7, dataType = C.DATA_TYPE_MEDIA_INITIALIZATION)
+        assertEquals("InitSegmentLoadAborted", metric.onLoadCanceled(7, null, null).requestCancel)
+        assertEquals("LoadAborted", metric.onLoadCanceled(8, null, null).requestCancel)
+    }
+
+    @Test
+    fun `a request records when it started`() {
+        val before = System.currentTimeMillis()
+        val data = start(id = 9)
+        assertTrue(data.requestStart >= before)
+        assertNull(data.requestResponseStart)
     }
 
     @Test

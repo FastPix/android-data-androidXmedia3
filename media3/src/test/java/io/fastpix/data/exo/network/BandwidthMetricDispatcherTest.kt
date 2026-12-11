@@ -136,12 +136,12 @@ class BandwidthMetricDispatcherTest {
     }
 
     @Test
-    fun `a cancelled segment is reported as an HLS emergency abort`() {
+    fun `a cancelled segment is reported as a fragment abort`() {
         dispatcher.onLoadStarted(load(1), media())
         dispatcher.onLoadCanceled(load(1))
 
         assertEquals(listOf(PlayerEventType.requestCanceled), recording.types)
-        assertEquals("FragLoadEmergencyAborted", models.single().requestCancel)
+        assertEquals("FragLoadAborted", models.single().requestCancel)
         assertEquals("https://cdn.example.com/video/seg1.ts", models.single().requestUrl)
     }
 

@@ -29,6 +29,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+        // Media3 1.11's IMA extension and the IMA SDK need it below API 26
+        isCoreLibraryDesugaringEnabled = true
     }
 
     buildFeatures {
@@ -38,6 +40,7 @@ android {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(project(":media3"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

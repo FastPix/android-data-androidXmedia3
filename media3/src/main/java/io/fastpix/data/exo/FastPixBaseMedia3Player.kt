@@ -32,6 +32,7 @@ import io.fastpix.data.exo.events.TAG
 import io.fastpix.data.exo.listeners.AnalyticsEventRouter
 import io.fastpix.data.exo.listeners.PlayerStateRouter
 import io.fastpix.data.exo.media.ContentMediaTracker
+import io.fastpix.data.exo.media.contentPlayhead
 import io.fastpix.data.exo.network.BandwidthMetricDispatcher
 import io.fastpix.data.exo.network.BandwidthMetricHls
 import io.fastpix.data.exo.sdkInfo.FastPixMedia3LibraryInfo
@@ -71,6 +72,11 @@ class FastPixBaseMedia3Player(
     private val controlsEnabled: (() -> Boolean?)? = null,
     /** Whether the app starts playback on its own (playWhenReady at load); null when unknown */
     private val autoPlay: Boolean? = null,
+    /**
+     * The [RequestTiming] attached to the player's data source, for each request's response start
+     * (time to first byte). Without it requestCompleted has no response start
+     */
+    private val requestTiming: RequestTiming? = null,
 ) : PlayerListener {
 
     private val playerInstanceId: String = UUID.randomUUID().toString()
@@ -80,8 +86,8 @@ class FastPixBaseMedia3Player(
     private val pulse = PulseScheduler(sink)
     private val playback = PlaybackEventDispatcher(sink, pulse, exoPlayer, enableLogging, errorClassifier)
     private val media = ContentMediaTracker(exoPlayer, videoDataDetails)
-    private val ads = AdTracker(exoPlayer, sink, onContentResumed = playback::onContentResumed)
     private val bandwidth = BandwidthMetricDispatcher(sink, BandwidthMetricHls(exoPlayer, media))
+    private val ads = AdTracker(exoPlayer, sink, playback, bandwidth, onContentResumed = playback::onContentResumed)
 
     /**
      * Register on the HlsInterstitialsAdsLoader (addListener) so FastPix sees the asset-list
@@ -89,12 +95,25 @@ class FastPixBaseMedia3Player(
      */
     val hlsInterstitialsListener: HlsInterstitialsAdsLoader.Listener = ads.hlsInterstitialsListener
 
+    /**
+     * The HlsInterstitialsAdsLoader the [hlsInterstitialsListener] is registered on. Set it so a
+     * break Media3 leaves waiting for its asset list after a seek is loaded and played, and so
+     * [skipCurrentAd] can skip
+     */
+    var interstitialsAdsLoader: HlsInterstitialsAdsLoader?
+        get() = ads.interstitialsAdsLoader
+        set(value) {
+            ads.interstitialsAdsLoader = value
+        }
+
     init {
+        // An IMA ad's adPlay held for its VAST details goes out before any later playback event
+        playback.beforeEvent = ads::flushImaPlay
         Logger.log(
             TAG,
             "SESSION_CREATED: videoId=${videoIdForLogs ?: "none"} playerInstanceId=$playerInstanceId"
         )
-        exoPlayer.addAnalyticsListener(AnalyticsEventRouter(media, playback, bandwidth))
+        exoPlayer.addAnalyticsListener(AnalyticsEventRouter(media, playback, bandwidth, requestTiming))
         exoPlayer.addListener(PlayerStateRouter(exoPlayer, media, playback, ads, bandwidth))
         val sdkConfiguration = SDKConfiguration(
             workspaceId = workSpaceId,
@@ -139,13 +158,30 @@ class FastPixBaseMedia3Player(
     /** Forward from ImaAdsLoader.Builder.setAdErrorListener */
     fun onImaAdError(event: AdErrorEvent) = ads.onImaAdError(event)
 
+    /**
+     * Skips the HLS interstitial ad that is playing, through [interstitialsAdsLoader]. Skipping means
+     * carry on, as on YouTube and in IMA: an ad skipped while paused resumes playback with what comes
+     * next (Media3 alone would leave the player paused), and the view reads adSkipped, adBreakEnd,
+     * playing. Does nothing without [interstitialsAdsLoader]
+     */
+    fun skipCurrentAd() = ads.skipCurrentAd()
+
+    /**
+     * Whether the break of [adGroupIndex] was reported as failed, at its cue or while in it. Pass it
+     * to [PlayedBreaksAdsLoader.isFailureReported]
+     */
+    fun isBreakReportedFailed(adGroupIndex: Int): Boolean = ads.isBreakReportedFailed(adGroupIndex)
+
     fun release() {
         Logger.log(
             TAG,
             "onPlayerRelease(): begin playerInstanceId=$playerInstanceId videoId=${videoIdForLogs ?: "none"}"
         )
+        // Before the view ends: a break content stopped at whose ads failed is reported now
+        ads.onRelease()
         sink.isReleased = true
         pulse.cancel()
+        ads.reset()
         if (sink.sdk != null) {
             FastPixAnalytics.release()
         }
@@ -161,6 +197,9 @@ class FastPixBaseMedia3Player(
 
     override fun playerWidth(): Int? = ceil(playerView.width / context.resources.displayMetrics.density).toInt()
 
+    /** playerWidth and playerHeight are in dp; scaling needs the player's pixels on screen */
+    override fun playerPixelDensity(): Float? = context.resources.displayMetrics.density
+
     override fun videoSourceWidth(): Int? = media.videoSourceWidth
 
     override fun videoSourceHeight(): Int? = media.videoSourceHeight
@@ -168,9 +207,17 @@ class FastPixBaseMedia3Player(
     /**
      * The content playhead. During an ad, currentPosition is the position inside the ad, which
      * content metrics (playback time, seeks, scaling) would read as content jumping around;
-     * contentPosition holds the content position where the break interrupts it
+     * contentPosition holds the content position where the break interrupts it. Held at the
+     * duration once content ends, and while a stuck break is reloaded the player sits at its cue,
+     * so the viewer's seek target is reported
      */
-    override fun playHeadTime(): Int? = exoPlayer.contentPosition.toInt()
+    override fun playHeadTime(): Int? = contentPlayhead(
+        ads.recoveryResumeMs ?: exoPlayer.contentPosition,
+        exoPlayer.contentDuration,
+        exoPlayer.isCurrentMediaItemLive,
+    )
+
+    override fun adPlayheadTime(): Long? = ads.adPlayheadTime()
 
     override fun mimeType(): String? = media.mimeType()
 

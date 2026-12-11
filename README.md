@@ -1,7 +1,7 @@
 # FastPix Video Data SDK for AndroidX Media3 - monitor playback performance and QoE
 
 [![License](https://img.shields.io/badge/License-Proprietary-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.2.8-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.9-green.svg)](CHANGELOG.md)
 [![Min SDK](https://img.shields.io/badge/minSdk-24-orange.svg)](app/build.gradle.kts)
 [![AndroidX Media3](https://img.shields.io/badge/AndroidX-Media3-3DDC84.svg)](https://developer.android.com/media/media3)
 
@@ -78,7 +78,8 @@ Any Android team that streams video with Media3 and needs to see how playback ac
 
 ## Requirements
 
-- **AndroidX Media3**: 1.8.0
+- **AndroidX Media3**: 1.11.1
+- **Core library desugaring** in your app (`isCoreLibraryDesugaringEnabled = true` and `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")`). Media3 1.11's IMA extension and the IMA SDK need it below API 26
 - **Minimum SDK**: 24 (Android 7.0)
 - **Target SDK**: 35 (Android 15)
 - **Compile SDK**: 36
@@ -156,7 +157,7 @@ In your app module's `build.gradle`:
 
 ```groovy
 dependencies {
-    implementation 'io.fastpix.data:media3:1.2.8'
+    implementation 'io.fastpix.data:media3:1.2.9'
 }
 ```
 
@@ -241,8 +242,9 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        exoPlayer.release()
+        // Release FastPix first: ending the view reads the player (position, ad schedule)
         fastPixDataSDK.release()
+        exoPlayer.release()
     }
 }
 ```
@@ -261,6 +263,7 @@ Replace `workspace-key` with your real Workspace Key and `YOUR_VIDEO_URL` with y
 | `errorClassifier` | `(PlaybackException) -> Boolean?`. Return `true` for a business rule (geo-block, entitlement), `false` for a technical fault, or `null` when you can't tell. |
 | `controlsEnabled` | `() -> Boolean?`. Whether your player controls are enabled. Set it when you draw your own controls (`use_controller = false`). |
 | `autoPlay` | Whether your app starts playback on its own. |
+| `requestTiming` | A `RequestTiming` attached to your data source, so each request reports when its response started (time to first byte). See [Request timing](#request-timing-optional). |
 
 ## Track ads
 
@@ -291,6 +294,56 @@ hlsAdsLoader.addListener(fastPixDataSDK.hlsInterstitialsListener)
 
 // When you release or replace the SDK
 hlsAdsLoader.removeListener(fastPixDataSDK.hlsInterstitialsListener)
+```
+
+Also give the SDK the loader. It then reloads a break that Media3 leaves waiting for its asset list after a seek, and can skip ads:
+
+```kotlin
+fastPixDataSDK.interstitialsAdsLoader = hlsAdsLoader
+
+// Your skip button. An ad skipped while paused resumes playback, as on YouTube and in IMA
+fastPixDataSDK.skipCurrentAd()
+```
+
+`InterstitialSkip.window(adGroup, adIndex, exoPlayer.currentManifest)` gives the playing ad's skip window: the ad's own skip settings, or 5 seconds when it declares none. Use it for your skip button, so the button and the reported skip offset agree.
+
+How ad lists that fail to load are reported:
+
+- `requestFailed` is sent with the list's URL, so its `adRequest` is closed even when a later try loads the list.
+- A pre-roll's failure is sent at once as `adError`, which the core SDK reports as one failed break.
+- A later break's failure is held until playback reaches the break (Media3 loads lists well ahead of it), and dropped if a retry loads the list. If the viewer leaves while content is stopped at that break, it is sent on `release()`, before the view ends.
+
+#### Keep watched ads from playing again after an error
+
+After a fatal error (a network loss), preparing the player again makes Media3 forget which ads were watched, and it plays the last break again. Wrap your loader in `PlayedBreaksAdsLoader` and create media sources through it:
+
+```kotlin
+val playedBreaks = PlayedBreaksAdsLoader(hlsAdsLoader)
+val mediaSourceFactory = playedBreaks.mediaSourceFactory(playerView, DefaultMediaSourceFactory(context))
+val exoPlayer = ExoPlayer.Builder(context).setMediaSourceFactory(mediaSourceFactory).build()
+playedBreaks.setPlayer(exoPlayer)
+
+// After creating FastPixBaseMedia3Player: a break already reported as failed does not start again
+playedBreaks.isFailureReported = fastPixDataSDK::isBreakReportedFailed
+
+// When the network is back and playback never stopped: Media3 does not retry a failed ad by itself
+playedBreaks.retryFailedBreaks()
+```
+
+## Request timing (optional)
+
+Media3's load events don't say when a response started arriving. Attach a `RequestTiming` to your data source and pass the same instance to the SDK, and `requestCompleted` carries the response start:
+
+```kotlin
+val requestTiming = RequestTiming()
+val mediaSourceFactory = DefaultMediaSourceFactory(
+    DefaultDataSource.Factory(context).setTransferListener(requestTiming)
+)
+
+FastPixBaseMedia3Player(
+    // ...
+    requestTiming = requestTiming,
+)
 ```
 
 ## Enable CMCD (optional)

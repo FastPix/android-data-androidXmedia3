@@ -23,10 +23,20 @@ class PlayerStateRouterTest {
         every { duration } returns 60_000L
     }
     private val media = mockk<ContentMediaTracker>(relaxed = true)
+    // The seek and stall flags live on the dispatcher; the mock keeps them like the real one does
+    private var seeking = false
+    private var buffering = false
     private val playback = mockk<PlaybackEventDispatcher>(relaxed = true) {
         every { currentEventState } returns null
+        every { isSeeking } answers { seeking }
+        every { isSeeking = any() } answers { seeking = firstArg() }
+        every { isBuffering } answers { buffering }
+        every { isBuffering = any() } answers { buffering = firstArg() }
     }
-    private val ads = mockk<AdTracker>(relaxed = true)
+    // Outside an ad, an ad's start runs at once
+    private val ads = mockk<AdTracker>(relaxed = true) {
+        every { whenAdMoves(any()) } answers { firstArg<() -> Unit>().invoke() }
+    }
     private val bandwidth = mockk<BandwidthMetricDispatcher>(relaxed = true)
     private val router = PlayerStateRouter(exoPlayer, media, playback, ads, bandwidth)
 
@@ -100,7 +110,7 @@ class PlayerStateRouterTest {
     fun `other discontinuities are not seeks but still reach the ad tracker`() {
         router.onPositionDiscontinuity(position(5_000), position(0), Player.DISCONTINUITY_REASON_AUTO_TRANSITION)
         verify(exactly = 0) { playback.seeking(any()) }
-        verify { ads.onPositionDiscontinuity(Player.DISCONTINUITY_REASON_AUTO_TRANSITION) }
+        verify { ads.onPositionDiscontinuity(any(), Player.DISCONTINUITY_REASON_AUTO_TRANSITION) }
     }
 
     // Play, pause, end

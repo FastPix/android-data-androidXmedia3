@@ -41,7 +41,7 @@ internal open class BandwidthMetric(
 
         val segmentData = ChunkDownloadData(
             loadTaskId = loadTaskId,
-            requestResponseStart = System.currentTimeMillis(),
+            requestStart = System.currentTimeMillis(),
             requestMediaStartTime = mediaStartTimeMs,
             requestVideoWidth = media.videoSourceWidth,
             requestVideoHeight = media.videoSourceHeight,
@@ -116,7 +116,7 @@ internal open class BandwidthMetric(
     }
 }
 
-/** HLS names: a cancel is an emergency abort, and a completed segment carries its labelled bitrate */
+/** HLS names: a cancel is named for what was being loaded, and a completed segment carries its labelled bitrate */
 @UnstableApi
 internal class BandwidthMetricHls(
     exoPlayer: ExoPlayer,
@@ -125,7 +125,7 @@ internal class BandwidthMetricHls(
 
     override fun onLoadCanceled(loadTaskId: Long, segmentUrl: String?, host: String?): ChunkDownloadData =
         super.onLoadCanceled(loadTaskId, segmentUrl, host).apply {
-            requestCancel = "FragLoadEmergencyAborted"
+            requestCancel = cancelReason(requestType)
         }
 
     override fun onLoadCompleted(loadTaskId: Long, bytesLoaded: Long, trackFormat: Format?): ChunkDownloadData? {
@@ -134,5 +134,13 @@ internal class BandwidthMetricHls(
             loadData.requestLabeledBitrate = trackFormat.bitrate
         }
         return loadData
+    }
+
+    /** The cancel reason for what was being loaded, so a playlist abort isn't reported as a segment abort */
+    private fun cancelReason(requestType: String?): String = when (requestType) {
+        "manifest" -> "PlaylistLoadAborted"
+        "video_init", "audio_init" -> "InitSegmentLoadAborted"
+        "media" -> "FragLoadAborted"
+        else -> "LoadAborted"
     }
 }

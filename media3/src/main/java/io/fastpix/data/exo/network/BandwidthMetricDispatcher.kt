@@ -43,7 +43,7 @@ internal class BandwidthMetricDispatcher(
                 mediaLoadData.mediaEndTimeMs,
                 loadEventInfo.requestPath(),
                 mediaLoadData.dataType,
-                loadEventInfo.uri.host,
+                loadEventInfo.dataSpec.uri.host,
                 segmentMimeType
             )
         } catch (e: Exception) {
@@ -51,7 +51,8 @@ internal class BandwidthMetricDispatcher(
         }
     }
 
-    fun onLoadCompleted(loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) =
+    /** [responseStartMs]: when the response started arriving, from RequestTiming; null without it */
+    fun onLoadCompleted(loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, responseStartMs: Long? = null) =
         reporting("completed", loadEventInfo) {
             val data = metric.onLoadCompleted(
                 loadEventInfo.loadTaskId,
@@ -59,6 +60,7 @@ internal class BandwidthMetricDispatcher(
                 mediaLoadData.trackFormat
             )
             if (data != null) {
+                data.requestResponseStart = responseStartMs
                 applyHeaders(data, loadEventInfo.responseHeaders)
                 dispatch(Outcome.COMPLETED, data)
             }
@@ -69,7 +71,7 @@ internal class BandwidthMetricDispatcher(
             val data = metric.onLoadCanceled(
                 loadEventInfo.loadTaskId,
                 loadEventInfo.requestPath(),
-                loadEventInfo.uri.host
+                loadEventInfo.dataSpec.uri.host
             )
             applyHeaders(data, loadEventInfo.responseHeaders)
             dispatch(Outcome.CANCELLED, data)
@@ -79,6 +81,26 @@ internal class BandwidthMetricDispatcher(
         reporting("error", loadEventInfo) {
             dispatch(Outcome.FAILED, metric.onLoadError(loadEventInfo.loadTaskId, error))
         }
+
+    /**
+     * requestFailed for an HLS interstitial's asset list, so its adRequest does not stay open. Media3
+     * loads these lists outside the player's own load events. Sent whatever the per-segment limit,
+     * since each one closes an adRequest
+     */
+    fun onAssetListFailed(host: String?, path: String?, e: IOException?) {
+        send(
+            Outcome.FAILED,
+            ChunkDownloadData(
+                requestResponseEnd = System.currentTimeMillis(),
+                requestUrl = path,
+                requestHostName = host,
+                requestType = "manifest",
+                requestError = e?.toString(),
+                requestErrorCode = -1,
+                requestErrorText = e?.message,
+            )
+        )
+    }
 
     /** Records the available tracks, and the renditions of the last video track among them */
     fun onTracksChanged(trackGroups: TrackGroupArray) {
@@ -121,6 +143,11 @@ internal class BandwidthMetricDispatcher(
         bandWidthModel.requestHostName = request?.requestHostName
         bandWidthModel.requestCancel = request?.requestCancel
         bandWidthModel.requestErrorText = request?.requestErrorText
+        bandWidthModel.requestStart = request?.requestStart?.takeIf { it > 0 }
+        bandWidthModel.requestResponseStart = request?.requestResponseStart?.takeIf { it > 0 }
+        bandWidthModel.requestResponseEnd = request?.requestResponseEnd?.takeIf { it > 0 }
+        bandWidthModel.requestBytesLoaded = request?.requestBytesLoaded?.takeIf { it > 0 }
+        bandWidthModel.requestLabeledBitrate = request?.requestLabeledBitrate?.takeIf { it > 0 }
         return bandWidthModel
     }
 
@@ -142,6 +169,10 @@ internal class BandwidthMetricDispatcher(
 
     private fun dispatch(outcome: Outcome, data: ChunkDownloadData) {
         if (!withinRateLimit(outcome, data)) return
+        send(outcome, data)
+    }
+
+    private fun send(outcome: Outcome, data: ChunkDownloadData) {
         if (!sink.canDispatch) return
         lastRequest = data
         when (outcome) {
@@ -196,6 +227,11 @@ internal class BandwidthMetricDispatcher(
     }
 }
 
-/** The request's URL without its scheme and host, reported beside requestHostName */
+/**
+ * The request's URL without its scheme and host, reported beside requestHostName. From the data
+ * spec, the URL that was requested: LoadEventInfo.uri is the last URL the source opened, which on a
+ * retry after a connection failure (DNS, no network) is empty
+ */
 @UnstableApi
-internal fun LoadEventInfo.requestPath(): String = uri.toString().removePrefix("https://${uri.host}")
+internal fun LoadEventInfo.requestPath(): String =
+    dataSpec.uri.toString().removePrefix("https://${dataSpec.uri.host}")

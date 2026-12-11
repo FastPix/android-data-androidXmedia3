@@ -34,6 +34,22 @@ internal class PlaybackEventDispatcher(
     /** Content's rendition arrived during an ad; its variantChanged waits for content to resume */
     private var variantChangeAfterAd = false
 
+    /** A seek is in progress: seeking was sent and its seeked is not yet */
+    var isSeeking = false
+
+    /** A stall is in progress: buffering was sent and its buffered is not yet */
+    var isBuffering = false
+
+    /** A pause was sent and no play since: a seek made now does not resume playback by itself */
+    var pausedByViewer = false
+        private set
+
+    /**
+     * Runs before every playback event is sent. The ad tracker sends an IMA ad's held adPlay here,
+     * so it is never sent after the events that follow it
+     */
+    var beforeEvent: () -> Unit = {}
+
     private var errorCode: String? = null
     private var errorMessage: String? = null
     private var errorContext: String? = null
@@ -58,7 +74,9 @@ internal class PlaybackEventDispatcher(
         if (!sink.canDispatch || !transitionTo(PlayerEvent.PLAY)) return
         Logger.log(TAG, "PLAYER_EVENT: play")
         debug("Dispatching Play event")
+        pausedByViewer = false
         pulse.schedule()
+        beforeEvent()
         sink.dispatch(PlayerEventType.play)
         if (variantChangePending) {
             variantChangePending = false
@@ -71,6 +89,7 @@ internal class PlaybackEventDispatcher(
         Logger.log(TAG, "PLAYER_EVENT: playing")
         debug("Dispatching Playing event")
         pulse.schedule()
+        beforeEvent()
         sink.dispatch(PlayerEventType.playing)
     }
 
@@ -78,7 +97,9 @@ internal class PlaybackEventDispatcher(
         if (!sink.canDispatch || !transitionTo(PlayerEvent.PAUSE)) return
         Logger.log(TAG, "PLAYER_EVENT: pause position=${position ?: "none"}")
         debug("Dispatching Pause event")
+        pausedByViewer = true
         pulse.cancel()
+        beforeEvent()
         sink.dispatch(PlayerEventType.pause, position)
     }
 
@@ -86,6 +107,7 @@ internal class PlaybackEventDispatcher(
     fun seeking(position: Int? = null) {
         if (!sink.canDispatch || !transitionTo(PlayerEvent.SEEKING)) return
         debug("Dispatching Seeking event")
+        beforeEvent()
         sink.dispatch(PlayerEventType.seeking, position)
     }
 
@@ -93,6 +115,7 @@ internal class PlaybackEventDispatcher(
         if (!sink.canDispatch || !transitionTo(PlayerEvent.SEEKED)) return
         debug("Dispatching Seeked event")
         if (exoPlayer.isPlaying) pulse.schedule() else pulse.cancel()
+        beforeEvent()
         sink.dispatch(PlayerEventType.seeked)
     }
 
@@ -101,6 +124,7 @@ internal class PlaybackEventDispatcher(
         Logger.log(TAG, "PLAYER_EVENT: buffering_start")
         debug("Dispatching Buffering event")
         pulse.schedule()
+        beforeEvent()
         sink.dispatch(PlayerEventType.buffering)
     }
 
@@ -108,6 +132,7 @@ internal class PlaybackEventDispatcher(
         if (!sink.canDispatch || !transitionTo(PlayerEvent.BUFFERED)) return
         Logger.log(TAG, "PLAYER_EVENT: buffering_end")
         debug("Dispatching Buffered event")
+        beforeEvent()
         sink.dispatch(PlayerEventType.buffered)
     }
 
@@ -116,6 +141,7 @@ internal class PlaybackEventDispatcher(
         Logger.log(TAG, "PLAYER_EVENT: ended position=${position ?: "none"}")
         debug("Dispatching Ended event")
         pulse.cancel()
+        beforeEvent()
         sink.dispatch(PlayerEventType.ended, position)
     }
 
@@ -127,6 +153,7 @@ internal class PlaybackEventDispatcher(
         errorMessage = "${error.cause}"
         errorContext = describeError(error)
         errorIsBusinessException = errorClassifier?.invoke(error)
+        beforeEvent()
         sink.dispatch(PlayerEventType.error)
     }
 
@@ -136,6 +163,19 @@ internal class PlaybackEventDispatcher(
      */
     fun contentVariantChanged() {
         if (exoPlayer.isPlayingAd) variantChangeAfterAd = true else variantChanged()
+    }
+
+    /**
+     * Content plays again straight after an ad break. The last event sent is still the ad's playing,
+     * so the transition guard would refuse this one: it is sent as content's playing regardless
+     */
+    fun contentResumed() {
+        if (!sink.canDispatch) return
+        currentEventState = PlayerEvent.PLAYING
+        Logger.log(TAG, "PLAYER_EVENT: playing (content resumed after the ad break)")
+        pulse.schedule()
+        beforeEvent()
+        sink.dispatch(PlayerEventType.playing)
     }
 
     /** The last ad break ended and content plays again */
@@ -162,6 +202,9 @@ internal class PlaybackEventDispatcher(
     fun reset() {
         currentEventState = null
         variantChangePending = false
+        pausedByViewer = false
+        isSeeking = false
+        isBuffering = false
         errorCode = null
         errorMessage = null
         errorContext = null

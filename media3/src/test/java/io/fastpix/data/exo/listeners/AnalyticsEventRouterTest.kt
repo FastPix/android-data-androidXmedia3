@@ -23,7 +23,7 @@ class AnalyticsEventRouterTest {
     private val media = mockk<ContentMediaTracker>(relaxed = true)
     private val playback = mockk<PlaybackEventDispatcher>(relaxed = true)
     private val bandwidth = mockk<BandwidthMetricDispatcher>(relaxed = true)
-    private val router = AnalyticsEventRouter(media, playback, bandwidth)
+    private val router = AnalyticsEventRouter(media, playback, bandwidth, requestTiming = null)
 
     private val content = eventTime(MediaPeriodId(Any()))
     private val ad = eventTime(MediaPeriodId(Any(), 0, 0, 0))

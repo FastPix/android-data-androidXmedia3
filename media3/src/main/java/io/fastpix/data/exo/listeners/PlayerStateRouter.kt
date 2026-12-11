@@ -27,8 +27,8 @@ internal class PlayerStateRouter(
     private val ads: AdTracker,
     private val bandwidth: BandwidthMetricDispatcher,
 ) : Player.Listener {
-    private var isBuffering = false
-    private var isSeeking = false
+    /** The playback state before the current one, to tell a retry's prepare from a stall */
+    private var lastPlaybackState = Player.STATE_IDLE
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         media.onMediaItemTransition(mediaItem)
@@ -45,24 +45,42 @@ internal class PlayerStateRouter(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        // The player's brief stop on content while a stuck break is reloaded is not reported
+        if (ads.isRecovering) {
+            lastPlaybackState = playbackState
+            ads.onPlaybackStateWhileRecovering(playbackState)
+            return
+        }
         ads.sync()
         when (playbackState) {
             Player.STATE_READY -> {
                 media.onReady()
-                if (isBuffering) {
-                    isBuffering = false
+                if (playback.isBuffering) {
+                    playback.isBuffering = false
+                    // Content that stalled after a break resumes here, with buffered then playing
+                    ads.cancelContentResume()
                     playback.buffered()
-                    playback.playing()
+                    // An ad that loaded after a stall is playing once its frames move
+                    ads.whenAdMoves(playback::playing)
                 }
-                if (isSeeking) {
-                    isSeeking = false
+                if (playback.isSeeking) {
+                    playback.isSeeking = false
                     playback.seeked()
                 }
             }
 
             Player.STATE_BUFFERING -> {
-                if (!isSeeking && !isBuffering) {
-                    isBuffering = true
+                // Prepared again to play after an error or a stop (the app retrying once the
+                // network is back): that is the play. Waiting for isPlaying would send it only once
+                // a frame renders, inside the preroll the retry starts with, where it is not sent,
+                // and the time spent loading would count as paused
+                if (exoPlayer.playWhenReady &&
+                    (playback.currentEventState == PlayerEvent.ERROR || playback.currentEventState == PlayerEvent.PAUSE) &&
+                    lastPlaybackState == Player.STATE_IDLE
+                ) {
+                    playback.play()
+                } else if (!playback.isSeeking && !playback.isBuffering && !ads.endingAfterPostroll) {
+                    playback.isBuffering = true
                     playback.buffering()
                 }
             }
@@ -70,10 +88,12 @@ internal class PlayerStateRouter(
             Player.STATE_IDLE -> playback.pause()
 
             Player.STATE_ENDED -> {
+                ads.onEnded()
                 playback.pause(exoPlayer.duration.toInt())
                 playback.ended(exoPlayer.duration.toInt())
             }
         }
+        lastPlaybackState = playbackState
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -86,31 +106,35 @@ internal class PlayerStateRouter(
         newPosition: Player.PositionInfo,
         reason: Int
     ) {
-        ads.onPositionDiscontinuity(reason)
-        if (!isSeeking && reason == Player.DISCONTINUITY_REASON_SEEK) {
-            isSeeking = true
+        if (ads.onPositionDiscontinuity(newPosition, reason)) return
+        if (!playback.isSeeking && reason == Player.DISCONTINUITY_REASON_SEEK) {
+            playback.isSeeking = true
             // A seek is not a pause: dispatch seeking only, so paused time stays accurate
             playback.seeking(oldPosition.positionMs.toInt())
         }
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (ads.isRecovering) return
         // Play, pause and buffering inside an ad break are sent as usual; the SDK marks
         // them as ad time, and a playing inside the break is the ad's impression
         ads.sync()
+        // Returning to the content's end after the postroll: it stops and starts only to end
+        if (ads.endingAfterPostroll) return
         if (isPlaying) {
-            if (playback.currentEventState != PlayerEvent.SEEKED) playback.play()
-            if (isSeeking) {
-                isSeeking = true
-                playback.seeked()
-            }
-            if (isBuffering) {
-                isBuffering = false
+            // A seek during playback carries on without a play; after a seek made while paused,
+            // playing again is the viewer pressing play
+            if (playback.currentEventState != PlayerEvent.SEEKED || playback.pausedByViewer) playback.play()
+            if (playback.isSeeking) playback.seeked()
+            if (playback.isBuffering) {
+                playback.isBuffering = false
                 playback.buffered()
             }
-            playback.playing()
+            ads.whenAdMoves(playback::playing)
         } else {
-            playback.pause()
+            ads.cancelAdStart()
+            // Playback stopping because it ended is not the viewer pausing; ended already sent its own pause
+            if (exoPlayer.playbackState != Player.STATE_ENDED) playback.pause()
         }
     }
 
@@ -133,6 +157,8 @@ internal class PlayerStateRouter(
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        // The error ended any seek in progress; the retry's ready is not its seeked
+        playback.isSeeking = false
         // An error can happen from any state
         if (playback.currentEventState != PlayerEvent.ERROR) playback.error(error)
     }

@@ -8,6 +8,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
@@ -49,12 +50,17 @@ internal class ContentMediaTracker(
     /** Bitrate of the last audio-only segment, for audio tracks that declare none */
     private var measuredAudioBitrate: Int? = null
 
+    /** Whether the current item's first content rendition was reported */
+    private var contentVariantSent = false
+
     private val timelineWindow = Timeline.Window()
 
     /**
      * Records a content video format. True for the first rendition and every switch after it, as
      * Web reports them, so the rendition fields (name, audio codec and bitrate, dynamic range) are
-     * sent even when playback never switches. The SDK reports no shift for the first one
+     * sent even when playback never switches. The SDK reports no shift for the first one. A
+     * single-rendition media playlist declares no bitrate, so the first format counts on its own:
+     * it is what carries the initial resolution and codec
      */
     fun onContentVideoFormat(format: Format): Boolean {
         contentVideoFormat = format
@@ -66,7 +72,10 @@ internal class ContentMediaTracker(
         declaredFrameRate = format.frameRate.takeIf { it > 0 }?.toDouble()
         videoSourceWidth = format.width
         videoSourceHeight = format.height
-        return newBitrate != null && newBitrate != previousBitrate
+        val first = !contentVariantSent
+        if (!first && (newBitrate == null || newBitrate == previousBitrate)) return false
+        contentVariantSent = true
+        return true
     }
 
     fun onContentAudioFormat(format: Format) {
@@ -77,6 +86,7 @@ internal class ContentMediaTracker(
         measuredAudioBitrate = null
         contentVideoFormat = null
         contentAudioFormat = null
+        contentVariantSent = false
         if (videoSourceUrl != null) {
             mediaItem?.localConfiguration?.uri?.let { videoSourceUrl = it.toString() }
         }
@@ -120,8 +130,22 @@ internal class ContentMediaTracker(
         captureCdnEdgePop(loadEventInfo, mediaLoadData)
     }
 
-    fun mimeType(): String? =
-        containerMimeType ?: exoPlayer.currentMediaItem?.localConfiguration?.mimeType
+    /**
+     * The source's type: the one the media item declares, else the one its URL names (.m3u8 is HLS,
+     * .mpd DASH). Only then the tracks' container type, which for HLS is its segments' (video/mp4 for
+     * fMP4) and changes with the tracks, so the same stream was reported as HLS or as mp4
+     */
+    fun mimeType(): String? {
+        val item = exoPlayer.currentMediaItem?.localConfiguration
+        item?.mimeType?.let { return it }
+        val fromUrl = when (item?.uri?.let(Util::inferContentType)) {
+            C.CONTENT_TYPE_HLS -> MimeTypes.APPLICATION_M3U8
+            C.CONTENT_TYPE_DASH -> MimeTypes.APPLICATION_MPD
+            C.CONTENT_TYPE_SS -> MimeTypes.APPLICATION_SS
+            else -> null
+        }
+        return fromUrl ?: containerMimeType
+    }
 
     fun sourceUrl(): String? =
         videoSourceUrl ?: exoPlayer.currentMediaItem?.localConfiguration?.uri.toString()
