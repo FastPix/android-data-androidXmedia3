@@ -1,7 +1,7 @@
 # FastPix Video Data SDK for AndroidX Media3 - monitor playback performance and QoE
 
 [![License](https://img.shields.io/badge/License-Proprietary-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.2.9-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.10-green.svg)](CHANGELOG.md)
 [![Min SDK](https://img.shields.io/badge/minSdk-24-orange.svg)](app/build.gradle.kts)
 [![AndroidX Media3](https://img.shields.io/badge/AndroidX-Media3-3DDC84.svg)](https://developer.android.com/media/media3)
 
@@ -157,7 +157,7 @@ In your app module's `build.gradle`:
 
 ```groovy
 dependencies {
-    implementation 'io.fastpix.data:media3:1.2.9'
+    implementation 'io.fastpix.data:media3:1.2.10'
 }
 ```
 

@@ -4,6 +4,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.10]
+### Upgrade
+- Updates Core SDK version to 1.3.4
+
+### Fixed
+- An ad's playing time (`view_ad_playing_time`) counts only the time the ad is on screen. It also counted the time the ad was loading and the whole time of an ad that never loaded
+
 ## [1.2.9]
 ### Upgrade
 - Updates Core SDK version to 1.3.3
